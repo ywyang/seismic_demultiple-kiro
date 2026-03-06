@@ -100,6 +100,9 @@ class App(tk.Tk):
         self.btn_save = ttk.Button(lf_run, text="💾 保存结果SEG-Y", command=self._save_result, state=tk.DISABLED)
         self.btn_save.pack(fill=tk.X, padx=4, pady=2)
 
+        self.btn_export_img = ttk.Button(lf_run, text="🖼 导出对比图片", command=self._export_image, state=tk.DISABLED)
+        self.btn_export_img.pack(fill=tk.X, padx=4, pady=2)
+
         self.progress = ttk.Progressbar(lf_run, mode="indeterminate")
         self.progress.pack(fill=tk.X, padx=4, pady=2)
 
@@ -257,6 +260,7 @@ class App(tk.Tk):
 
             self.after(0, lambda: self._plot_comparison(self.data, result, self.data - result, "处理结果"))
             self.after(0, lambda: self.btn_save.config(state=tk.NORMAL))
+            self.after(0, lambda: self.btn_export_img.config(state=tk.NORMAL))
 
         except Exception as e:
             self.after(0, lambda: messagebox.showerror("处理失败", str(e)))
@@ -272,6 +276,15 @@ class App(tk.Tk):
         if path:
             write_segy(path, self.result, self.dt)
             self.log(f"已保存: {path}")
+
+    def _export_image(self):
+        if self.result is None:
+            return
+        path = filedialog.asksaveasfilename(defaultextension=".png",
+                                            filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg"), ("PDF", "*.pdf")])
+        if path:
+            self.fig.savefig(path, dpi=150, bbox_inches="tight")
+            self.log(f"图片已导出: {path}")
 
     # --- 绘图 ---
     def _plot_single(self, data, title):
