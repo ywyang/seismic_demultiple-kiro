@@ -55,6 +55,16 @@ class App(tk.Tk):
         lf_data = ttk.LabelFrame(ctrl, text="数据源")
         lf_data.pack(fill=tk.X, pady=4)
 
+        # 合成数据参数
+        synth_grid = ttk.Frame(lf_data)
+        synth_grid.pack(fill=tk.X, padx=4, pady=2)
+        self._add_param(synth_grid, "syn_ntraces", "道数", "48")
+        self._add_param(synth_grid, "syn_dx", "道间距(m)", "25.0")
+        self._add_param(synth_grid, "syn_dt", "采样间隔(s)", "0.002")
+        self._add_param(synth_grid, "syn_tmax", "记录长度(s)", "2.0")
+        self._add_param(synth_grid, "syn_fpeak", "主频(Hz)", "25.0")
+        self._add_param(synth_grid, "syn_noise", "噪声水平", "0.02")
+
         btn_row1 = ttk.Frame(lf_data)
         btn_row1.pack(fill=tk.X, padx=4, pady=2)
         ttk.Button(btn_row1, text="生成合成数据", command=self._gen_synthetic).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
@@ -174,7 +184,14 @@ class App(tk.Tk):
     # --- 数据加载 ---
     def _gen_synthetic(self):
         self.log("生成合成数据...")
-        data_full, data_primary, dt = generate_synthetic_data()
+        data_full, data_primary, dt = generate_synthetic_data(
+            n_traces=self._get_p("syn_ntraces", int) or 48,
+            dx=self._get_p("syn_dx") or 25.0,
+            dt=self._get_p("syn_dt") or 0.002,
+            t_max=self._get_p("syn_tmax") or 2.0,
+            f_peak=self._get_p("syn_fpeak") or 25.0,
+            noise_level=self._get_p("syn_noise") or 0.02,
+        )
         self.data = data_full[0]
         self.data_ref = data_primary[0]
         self.dt = dt
