@@ -120,10 +120,21 @@ class App(tk.Tk):
         self.log_text = tk.Text(ctrl, height=6, font=("Courier", 10), state=tk.DISABLED, wrap=tk.WORD)
         self.log_text.pack(fill=tk.X, padx=4, pady=4)
 
-        # 右侧显示区
-        self.fig = Figure(figsize=(9, 7), dpi=100)
-        self.canvas = FigureCanvasTkAgg(self.fig, master=self)
-        self.canvas.get_tk_widget().pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
+        # 右侧显示区 — Tab切换
+        self.nb_display = ttk.Notebook(self)
+        self.nb_display.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
+
+        # 4个Tab: 原始数据 / 处理后 / 去除分量 / 三图对比
+        self.figs = {}
+        self.canvases = {}
+        for name in ["原始数据", "处理后", "去除的多次波", "三图对比"]:
+            frame = ttk.Frame(self.nb_display)
+            self.nb_display.add(frame, text=name)
+            fig = Figure(figsize=(8, 7), dpi=100)
+            canvas = FigureCanvasTkAgg(fig, master=frame)
+            canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+            self.figs[name] = fig
+            self.canvases[name] = canvas
 
     # --- 参数面板构建 ---
     def _build_deconv_params(self):
@@ -297,48 +308,70 @@ class App(tk.Tk):
     def _export_image(self):
         if self.result is None:
             return
+        # 导出当前选中Tab的图片
+        tab_name = self.nb_display.tab(self.nb_display.select(), "text")
         path = filedialog.asksaveasfilename(defaultextension=".png",
+                                            initialfile=f"{tab_name}.png",
                                             filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg"), ("PDF", "*.pdf")])
         if path:
-            self.fig.savefig(path, dpi=150, bbox_inches="tight")
+            self.figs[tab_name].savefig(path, dpi=150, bbox_inches="tight")
             self.log(f"图片已导出: {path}")
 
     # --- 绘图 ---
-    def _plot_single(self, data, title):
-        self.fig.clear()
-        ax = self.fig.add_subplot(111)
+    def _plot_one(self, tab_name, data, title):
+        """在指定Tab绘制单张图"""
+        fig = self.figs[tab_name]
+        fig.clear()
+        ax = fig.add_subplot(111)
         n_tr, n_s = data.shape
         t = np.arange(n_s) * self.dt
         vmax = np.percentile(np.abs(data), 95)
-        ax.imshow(data.T, aspect="auto", cmap="seismic", extent=[1, n_tr, t[-1], t[0]], vmin=-vmax, vmax=vmax)
+        ax.imshow(data.T, aspect="auto", cmap="seismic",
+                  extent=[1, n_tr, t[-1], t[0]], vmin=-vmax, vmax=vmax)
         ax.set_title(title)
         ax.set_xlabel("道号")
         ax.set_ylabel("时间 (s)")
-        self.fig.tight_layout()
-        self.canvas.draw()
+        fig.tight_layout()
+        self.canvases[tab_name].draw()
+
+    def _plot_single(self, data, title):
+        """加载数据时在"原始数据"Tab显示"""
+        self._plot_one("原始数据", data, title)
+        self.nb_display.select(0)
 
     def _plot_comparison(self, original, processed, removed, title):
-        self.fig.clear()
-        n_tr, n_s = original.shape
-        t = np.arange(n_s) * self.dt
+        """处理完成后更新全部4个Tab"""
         vmax = np.percentile(np.abs(original), 95)
 
+        # 各独立Tab
+        self._plot_one("原始数据", original, "原始数据（含多次波）")
+        self._plot_one("处理后", processed, "处理后（一次波）")
+        self._plot_one("去除的多次波", removed, "去除的多次波")
+
+        # 三图对比Tab
+        fig = self.figs["三图对比"]
+        fig.clear()
+        n_tr, n_s = original.shape
+        t = np.arange(n_s) * self.dt
         panels = [
             (original, "原始数据"),
             (processed, "处理后"),
             (removed, "去除的多次波"),
         ]
         for i, (d, sub) in enumerate(panels):
-            ax = self.fig.add_subplot(1, 3, i + 1)
-            ax.imshow(d.T, aspect="auto", cmap="seismic", extent=[1, n_tr, t[-1], t[0]], vmin=-vmax, vmax=vmax)
+            ax = fig.add_subplot(1, 3, i + 1)
+            ax.imshow(d.T, aspect="auto", cmap="seismic",
+                      extent=[1, n_tr, t[-1], t[0]], vmin=-vmax, vmax=vmax)
             ax.set_title(sub)
             ax.set_xlabel("道号")
             if i == 0:
                 ax.set_ylabel("时间 (s)")
+        fig.suptitle(title, fontsize=13)
+        fig.tight_layout()
+        self.canvases["三图对比"].draw()
 
-        self.fig.suptitle(title, fontsize=13)
-        self.fig.tight_layout()
-        self.canvas.draw()
+        # 切换到处理后Tab
+        self.nb_display.select(1)
 
     # --- 日志 ---
     def log(self, msg):
