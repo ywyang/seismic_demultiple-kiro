@@ -10,12 +10,12 @@ from scipy.linalg import solve_toeplitz
 
 
 def autocorrelation(x, maxlag):
-    """计算自相关函数"""
+    """计算自相关函数 — 基于FFT加速"""
     n = len(x)
-    r = np.zeros(maxlag + 1)
-    for k in range(maxlag + 1):
-        r[k] = np.dot(x[:n - k], x[k:])
-    return r / n
+    nfft = 2 ** int(np.ceil(np.log2(2 * n)))
+    X = np.fft.rfft(x, nfft)
+    r_full = np.fft.irfft(X * np.conj(X), nfft)
+    return r_full[:maxlag + 1] / n
 
 
 def dereverberation_filter(trace, period_samples, rc_estimate, n_orders=5):
@@ -61,11 +61,18 @@ def wiener_predictive_deconv(trace, prediction_lag, operator_length, mu=0.01):
     except np.linalg.LinAlgError:
         return trace.copy()
 
-    # 预测并相减
+    # 预测并相减 — 向量化卷积
     output = trace.copy()
-    for i in range(prediction_lag + operator_length - 1, n):
-        predicted = np.dot(a, trace[i - prediction_lag - operator_length + 1:i - prediction_lag + 1])
-        output[i] = trace[i] - predicted
+    padded = np.zeros(n + operator_length)
+    padded[operator_length:] = trace
+    # 构建滑动窗口矩阵用于向量化点积
+    start = operator_length - prediction_lag
+    end = start + (n - prediction_lag - operator_length + 1)
+    if end > start and start >= 0:
+        idx = np.arange(operator_length)[np.newaxis, :] + np.arange(start, end)[:, np.newaxis]
+        predicted = padded[idx] @ a
+        output[prediction_lag + operator_length - 1:prediction_lag + operator_length - 1 + len(predicted)] = \
+            trace[prediction_lag + operator_length - 1:prediction_lag + operator_length - 1 + len(predicted)] - predicted
 
     return output
 

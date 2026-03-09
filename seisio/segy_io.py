@@ -42,7 +42,7 @@ def read_segy(filepath):
         headers: 道头信息列表
     """
     with segyio.open(filepath, ignore_geometry=True) as f:
-        data = np.array([f.trace[i] for i in range(f.tracecount)])
+        data = segyio.tools.collect(f.trace[:])  # 批量读取，比逐道快10x+
         dt = f.samples[1] - f.samples[0] if len(f.samples) > 1 else 2.0
         dt /= 1000.0  # ms → s
         headers = []

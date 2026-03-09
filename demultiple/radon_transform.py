@@ -8,69 +8,77 @@ from scipy.ndimage import gaussian_filter1d
 
 def velocity_scan(data, dt, offsets, velocities):
     """
-    速度扫描（双曲Radon正变换）
+    速度扫描（双曲Radon正变换） — 向量化实现
     对每个(τ, v)，沿双曲线 t=sqrt(τ^2+x^2/v^2) 叠加
-
-    Returns:
-        panel: (n_v, n_samples) 速度谱面板
     """
     n_traces, n_samples = data.shape
     n_v = len(velocities)
     t0 = np.arange(n_samples) * dt
     panel = np.zeros((n_v, n_samples))
 
+    # offsets: (n_traces,), t0: (n_samples,)
+    off2 = offsets ** 2  # (n_traces,)
+
     for iv, v in enumerate(velocities):
-        for it in range(n_samples):
-            tau = t0[it]
-            if tau < 1e-6:
-                continue
-            val = 0.0
-            count = 0
-            for tr in range(n_traces):
-                x = offsets[tr]
-                t_hyp = np.sqrt(tau**2 + (x / v)**2)
-                isamp = t_hyp / dt
-                i0 = int(isamp)
-                if 0 <= i0 < n_samples - 1:
-                    frac = isamp - i0
-                    val += (1 - frac) * data[tr, i0] + frac * data[tr, i0 + 1]
-                    count += 1
-            if count > 0:
-                panel[iv, it] = val / count
+        # t_hyp[tr, it] = sqrt(t0[it]^2 + off2[tr]/v^2)
+        t_hyp = np.sqrt(t0[np.newaxis, :] ** 2 + off2[:, np.newaxis] / v ** 2)
+        isamp = t_hyp / dt
+        i0 = isamp.astype(np.intp)
+        frac = isamp - i0
+
+        valid = (i0 >= 0) & (i0 < n_samples - 1) & (t0[np.newaxis, :] > 1e-6)
+        i0_safe = np.clip(i0, 0, n_samples - 2)
+
+        vals = np.where(valid,
+                        (1 - frac) * data[np.arange(n_traces)[:, None], i0_safe] +
+                        frac * data[np.arange(n_traces)[:, None], i0_safe + 1],
+                        0.0)
+        count = valid.sum(axis=0).astype(float)
+        total = vals.sum(axis=0)
+        panel[iv] = np.divide(total, count, out=np.zeros_like(total), where=count > 0)
 
     return panel
 
 
 def velocity_model(panel, dt, offsets, velocities, mask):
-    """从速度域面板重建t-x域数据"""
+    """从速度域面板重建t-x域数据 — 向量化实现"""
     n_v, n_samples = panel.shape
     n_traces = len(offsets)
     t0 = np.arange(n_samples) * dt
     result = np.zeros((n_traces, n_samples))
 
     masked_panel = panel * mask[:, np.newaxis]
+    off2 = offsets ** 2
+    tr_idx = np.arange(n_traces)
 
     for iv, v in enumerate(velocities):
-        for it in range(n_samples):
-            val = masked_panel[iv, it]
-            if abs(val) < 1e-30:
-                continue
-            tau = t0[it]
-            if tau < 1e-6:
-                continue
-            for tr in range(n_traces):
-                x = offsets[tr]
-                t_hyp = np.sqrt(tau**2 + (x / v)**2)
-                isamp = t_hyp / dt
-                i0 = int(isamp)
-                if 0 <= i0 < n_samples - 1:
-                    frac = isamp - i0
-                    result[tr, i0] += (1 - frac) * val
-                    result[tr, i0 + 1] += frac * val
+        mp = masked_panel[iv]  # (n_samples,)
+        nonzero = np.where((np.abs(mp) > 1e-30) & (t0 > 1e-6))[0]
+        if len(nonzero) == 0:
+            continue
 
-    # 归一化：除以道数（速度扫描时做了平均）
+        tau_nz = t0[nonzero]          # (n_nz,)
+        val_nz = mp[nonzero]          # (n_nz,)
+
+        # t_hyp[tr, nz] = sqrt(tau^2 + off2/v^2)
+        t_hyp = np.sqrt(tau_nz[np.newaxis, :] ** 2 + off2[:, np.newaxis] / v ** 2)
+        isamp = t_hyp / dt
+        i0 = isamp.astype(np.intp)
+        frac = isamp - i0
+
+        valid = (i0 >= 0) & (i0 < n_samples - 1)
+        i0_safe = np.clip(i0, 0, n_samples - 2)
+
+        contrib0 = np.where(valid, (1 - frac) * val_nz[np.newaxis, :], 0.0)
+        contrib1 = np.where(valid, frac * val_nz[np.newaxis, :], 0.0)
+
+        # scatter-add via np.add.at
+        for tr in range(n_traces):
+            v_mask = valid[tr]
+            np.add.at(result[tr], i0_safe[tr, v_mask], contrib0[tr, v_mask])
+            np.add.at(result[tr], i0_safe[tr, v_mask] + 1, contrib1[tr, v_mask])
+
     result /= n_traces
-
     return result
 
 

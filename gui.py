@@ -64,6 +64,7 @@ class App(tk.Tk):
         self._add_param(synth_grid, "syn_tmax", "记录长度(s)", "2.0")
         self._add_param(synth_grid, "syn_fpeak", "主频(Hz)", "25.0")
         self._add_param(synth_grid, "syn_noise", "噪声水平", "0.02")
+        self._add_param(synth_grid, "shot_size", "每炮道数", "48")
 
         btn_row1 = ttk.Frame(lf_data)
         btn_row1.pack(fill=tk.X, padx=4, pady=2)
@@ -269,7 +270,28 @@ class App(tk.Tk):
                 pipe.add_step("SRME", srme, params)
 
             self.log(f"开始处理: {pipe}")
-            result, history = pipe.run(self.data, self.dt, verbose=False)
+
+            # 分炮处理
+            import time
+            shot_size = self._get_p("shot_size", int) or 48
+            n_traces = self.data.shape[0]
+
+            if n_traces <= shot_size:
+                # 小数据直接处理
+                result, history = pipe.run(self.data, self.dt, verbose=False)
+            else:
+                # 大数据：分炮 + 并行
+                shots = [self.data[i:i+shot_size] for i in range(0, n_traces, shot_size)]
+                n_shots = len(shots)
+                self.log(f"分炮处理: {n_shots}炮, 每炮{shot_size}道, 并行模式")
+
+                t0 = time.time()
+                results = pipe.run_parallel(shots, self.dt, verbose=False)
+                elapsed = time.time() - t0
+
+                result = np.vstack(results)
+                self.log(f"处理完成: {elapsed:.1f}s ({n_shots/max(elapsed,0.01):.1f}炮/s)")
+                history = []
 
             self.result = result
             self.removed = self.data - result
